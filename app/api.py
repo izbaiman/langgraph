@@ -254,9 +254,9 @@ def main() -> None:
     import uvicorn
 
     setup_logging(get_settings().log_level)
-    logger.info("UI at http://127.0.0.1:8000")
+    logger.info("UI at http://127.0.0.1:8005")
     # host is hardcoded: this server writes files and runs tests.
-    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=8005, log_level="warning")
 
 
 if __name__ == "__main__":

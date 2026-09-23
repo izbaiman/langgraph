@@ -89,7 +89,7 @@ def test_cross_origin_requests_are_rejected(client):
 
 
 def test_same_origin_is_allowed(client):
-    response = client.get("/api/status", headers={"Origin": "http://localhost:8000"})
+    response = client.get("/api/status", headers={"Origin": "http://localhost:8005"})
     assert response.status_code == 200
 
 

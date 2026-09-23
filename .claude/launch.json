@@ -5,7 +5,7 @@
       "name": "agent-ui",
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["-m", "app.api"],
-      "port": 8000
+      "port": 8005
     }
   ]
 }

@@ -99,7 +99,7 @@ git checkout -- workspace/target_repo
 .venv/Scripts/python.exe -m app.api
 ```
 
-Then open <http://127.0.0.1:8000>. The pipeline lights up node by node as the
+Then open <http://127.0.0.1:8005>. The pipeline lights up node by node as the
 graph runs (streamed over SSE from `graph.astream(..., stream_mode="updates")`),
 and you get the plan, the files the Analyst chose, each proposed change with the
 reason for it, the pytest output, and a unified diff of what actually changed on
