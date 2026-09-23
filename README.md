@@ -21,7 +21,8 @@ What is protected:
   no shell to inject into. The model does not choose commands at all — the
   Tester builds the `pytest` invocation itself.
 - **Secrets.** Prompts never contain environment variables. `.env` sits outside
-  the workspace, so the agent cannot read it even if it tries.
+  the workspace, so the agent cannot read it even if it tries. Running locally
+  via Ollama, no code or prompt leaves your machine at all.
 
 What is **not** protected: the test process itself. Generated code can open
 sockets, read your home directory, and delete files — the sandbox constrains
@@ -31,19 +32,52 @@ throwaway repository.
 
 ## Setup
 
-```bash
-.venv/Scripts/python.exe -m pip install -r requirements.txt
-cp .env.example .env     # then add your API key
-```
+Runs on a **local model via Ollama**: no API key, no account, no cost.
 
-The provider is chosen entirely by `.env` (`LLM_PROVIDER` / `LLM_MODEL`) via
-LangChain's `init_chat_model`. Switching vendors is a config change.
+1. Install [Ollama](https://ollama.com/download) and pull the model:
+
+   ```bash
+   ollama pull qwen2.5-coder:7b
+   ```
+
+2. Install the Python dependencies and copy the config:
+
+   ```bash
+   .venv/Scripts/python.exe -m pip install -r requirements.txt
+   cp .env.example .env
+   ```
+
+The defaults in `.env.example` work as-is. The provider is chosen entirely by
+`.env` (`LLM_PROVIDER` / `LLM_MODEL`) via LangChain's `init_chat_model`, so
+switching to a hosted provider later is a config change, not a code change.
+
+### Two Ollama settings that matter
+
+- **`OLLAMA_NUM_CTX=16384`.** Ollama defaults to a 4096-token context window and
+  silently truncates the *start* of anything longer. The Coder's prompt (plan
+  plus full file contents) exceeds that easily, and when it does the model
+  loses its instructions and returns confident nonsense. This is not tuning;
+  without it the agent quietly breaks.
+- **`OLLAMA_REQUEST_TIMEOUT=300`.** A hard ceiling on one generation, so a model
+  that degenerates into a repeating loop fails instead of hanging forever.
+
+### Model choice
+
+`qwen2.5-coder:7b` is code-tuned and reliable with JSON-schema structured
+output; at ~4.7 GB it runs fully on an 8 GB GPU. General-purpose small models
+are a false economy here -- during development `llama3.2:3b` looped
+`License, Disclaimer, Copyright...` into an unbounded array for six minutes
+instead of producing a plan.
 
 ## Run
 
 ```bash
 .venv/Scripts/python.exe -m app.main "Add a divide() function to calculator.py and add tests for division by zero."
 ```
+
+Expect roughly 1-3 minutes on local hardware: four LLM calls at ~60-100 tok/s,
+plus a one-off pause the first time a new JSON schema is compiled into a
+sampling grammar.
 
 Useful flags:
 
@@ -59,14 +93,49 @@ Restore the practice repo afterwards:
 git checkout -- workspace/target_repo
 ```
 
+## Web UI
+
+```bash
+.venv/Scripts/python.exe -m app.api
+```
+
+Then open <http://127.0.0.1:8000>. The pipeline lights up node by node as the
+graph runs (streamed over SSE from `graph.astream(..., stream_mode="updates")`),
+and you get the plan, the files the Analyst chose, each proposed change with the
+reason for it, the pytest output, and a unified diff of what actually changed on
+disk.
+
+"Reset practice repo" restores `workspace/target_repo`, so you can re-run the
+same request repeatedly.
+
+### Why the UI is locked down
+
+This server writes files and runs pytest, so it is treated as privileged:
+
+- **Binds to 127.0.0.1 only.** Never expose it on a network.
+- **The workspace is fixed server-side.** The browser cannot choose which
+  directory the agent writes to. If it could, any page you happen to have open
+  could turn this into an arbitrary file-write API and defeat the sandbox
+  entirely. There is a test asserting a `workspace` field in the request body is
+  ignored.
+- **Cross-origin requests are rejected.** A local server with side effects is
+  reachable by any website you visit, so the `Origin` header is checked.
+- **There is no "run a command" endpoint.** The only commands it runs are the
+  Tester's pytest invocation and a fixed `git checkout` for the reset button.
+
+One further honesty note: in a dry run, pytest exercises the *unmodified* repo,
+because nothing was written. A green tick there says nothing about the proposed
+changes, so the UI says so explicitly rather than letting you read it as success.
+
 ## The agent's own tests
 
 ```bash
 .venv/Scripts/python.exe -m pytest
 ```
 
-These need no API key: the graph test drives the whole pipeline with a scripted
-model, so it verifies wiring, file writes and the real pytest run for free.
+These need no model at all -- not even Ollama. The graph test drives the whole
+pipeline with a scripted model, so it verifies wiring, file writes and the real
+pytest run in seconds.
 
 ## Architecture
 
@@ -86,6 +155,8 @@ exit code, never something to ask a model about.
 
 ```
 app/
+  api.py            FastAPI server + SSE streaming for the UI
+  static/           the web UI (single file, no CDN, works offline)
   config.py         provider-agnostic LLM construction, settings
   schemas.py        Pydantic models for structured LLM output
   graph/
@@ -103,4 +174,5 @@ workspace/target_repo/   the only directory the agent may modify
 
 - **Phase 2** — conditional routing, debugger, bounded retry loop.
 - **Phase 3** — reviewer, git diff, human approval checkpoint.
-- **Phase 4** — Docker sandbox, FastAPI, streaming, GitHub PRs.
+- **Phase 4** — Docker sandbox, GitHub PRs, persistent state.
+  (FastAPI, streaming and the web UI landed early — see above.)

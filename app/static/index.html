@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coding Agent</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #161a21;
+    --panel-2: #1c212a;
+    --border: #262c37;
+    --text: #dfe4ec;
+    --muted: #8b95a6;
+    --accent: #6ea8fe;
+    --ok: #4ade80;
+    --bad: #f87171;
+    --warn: #fbbf24;
+    --mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 24px 16px 64px; }
+
+  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+  h1 { font-size: 19px; margin: 0; letter-spacing: -0.01em; }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+  .badge {
+    font: 11px/1 var(--mono); padding: 5px 8px; border-radius: 5px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+  }
+  .badge b { color: var(--text); font-weight: 600; }
+  .sub { color: var(--muted); font-size: 12px; font-family: var(--mono); margin: 0 0 20px; word-break: break-all; }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+
+  textarea {
+    width: 100%; min-height: 76px; resize: vertical; padding: 11px 12px;
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    font: 13px/1.5 var(--mono);
+  }
+  textarea:focus { outline: none; border-color: var(--accent); }
+
+  .row { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+  button {
+    font: 500 13px/1 system-ui, sans-serif; padding: 9px 15px; border-radius: 7px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text); cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0b1020; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  label.check { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; cursor: pointer; }
+
+  /* pipeline */
+  .pipe { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .node {
+    display: flex; align-items: center; gap: 7px;
+    padding: 7px 13px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel-2);
+    font: 500 12px var(--mono); color: var(--muted);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .node.running { border-color: var(--warn); color: var(--warn); }
+  .node.running .dot { background: var(--warn); animation: pulse 1s infinite; }
+  .node.done { border-color: var(--ok); color: var(--ok); }
+  .node.done .dot { background: var(--ok); }
+  .node.failed { border-color: var(--bad); color: var(--bad); }
+  .node.failed .dot { background: var(--bad); }
+  .arrow { color: var(--border); font-size: 12px; }
+  @keyframes pulse { 50% { opacity: .25; } }
+
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  ol, ul { margin: 0; padding-left: 20px; }
+  ol li { margin-bottom: 5px; }
+  .rationale { color: var(--muted); font-size: 12px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { font: 11px var(--mono); padding: 4px 8px; border-radius: 5px; background: var(--panel-2); border: 1px solid var(--border); }
+
+  .change { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
+  .change summary { padding: 10px 12px; cursor: pointer; background: var(--panel-2); font: 12px var(--mono); display: flex; gap: 9px; align-items: center; }
+  .change summary::-webkit-details-marker { display: none; }
+  .tag { font-size: 10px; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; letter-spacing: .05em; }
+  .tag.added { background: #14361f; color: var(--ok); }
+  .tag.modified { background: #35300f; color: var(--warn); }
+  .why { color: var(--muted); margin-left: auto; font-size: 11px; }
+
+  pre { margin: 0; padding: 12px; overflow-x: auto; font: 12px/1.5 var(--mono); background: var(--bg); white-space: pre; }
+  .diff .add { color: var(--ok); }
+  .diff .del { color: var(--bad); }
+  .diff .meta { color: var(--muted); }
+
+  .verdict { display: flex; align-items: center; gap: 10px; font: 600 14px var(--mono); margin-bottom: 10px; }
+  .verdict.pass { color: var(--ok); }
+  .verdict.fail { color: var(--bad); }
+
+  .alert { border-radius: 8px; padding: 11px 13px; font: 12px/1.5 var(--mono); white-space: pre-wrap; }
+  .alert.err { background: #2a1416; border: 1px solid #5b2327; color: #fca5a5; }
+  .alert.warn { background: #2a2410; border: 1px solid #5b4c1f; color: #fcd34d; }
+  .hide { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>Autonomous Coding Agent</h1>
+    <div class="badges" id="badges"></div>
+  </header>
+  <p class="sub" id="workspace">loading&hellip;</p>
+
+  <div class="alert err hide" id="provider-alert"></div>
+
+  <div class="panel">
+    <textarea id="request" spellcheck="false" placeholder="Describe the change you want…">Add a divide() function to calculator.py and add tests for division by zero.</textarea>
+    <div class="row">
+      <button class="primary" id="run">Run agent</button>
+      <label class="check"><input type="checkbox" id="dry"> Dry run (write nothing)</label>
+      <button id="reset" style="margin-left:auto">Reset practice repo</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Pipeline</h2>
+    <div class="pipe" id="pipe"></div>
+  </div>
+
+  <div id="out"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+let NODES = ["planner", "analyst", "coder", "tester"];
+
+/* loadStatus() can resolve while a run is in flight (the reset button fires it
+   too). Without this flag it would re-enable Run mid-run and let you start a
+   second one -- the server would reject it with a 409, but the button should
+   not offer it in the first place. */
+let isRunning = false;
+let dryRun = false;
+
+/* ---------- pipeline ----------
+   State lives here rather than in a local, because loadStatus() redraws the
+   pipeline after a run finishes and would otherwise wipe the final colours. */
+let pipeStates = {};
+
+function drawPipe() {
+  $("pipe").innerHTML = NODES.map((n, i) =>
+    `<div class="node ${pipeStates[n] || ""}" data-node="${n}"><span class="dot"></span>${n}</div>` +
+    (i < NODES.length - 1 ? '<span class="arrow">&rarr;</span>' : "")
+  ).join("");
+}
+
+function resetPipe() {
+  pipeStates = {};
+  NODES.forEach(n => pipeStates[n] = "");
+  drawPipe();
+}
+
+/* ---------- output sections ---------- */
+function section(title, html) {
+  return `<div class="panel"><h2>${esc(title)}</h2>${html}</div>`;
+}
+function append(html) { $("out").insertAdjacentHTML("beforeend", html); }
+
+function renderPlan(plan) {
+  const steps = (plan.steps || []).map(s =>
+    `<li>${esc(s.description)}<div class="rationale">${esc(s.rationale)}</div></li>`).join("");
+  return section("Plan", `<p>${esc(plan.summary)}</p><ol>${steps}</ol>`);
+}
+
+function renderFiles(paths, reasoningErrors) {
+  const chips = paths.map(p => `<span class="chip">${esc(p)}</span>`).join("");
+  const warn = (reasoningErrors || []).length
+    ? `<div class="alert warn" style="margin-top:10px">${esc(reasoningErrors.join("\n"))}</div>` : "";
+  return section("Files read", `<div class="chips">${chips || "<em>none</em>"}</div>${warn}`);
+}
+
+function renderChanges(changes, written, errors) {
+  const items = changes.map(c => {
+    const ok = written.includes(c.path);
+    return `<details class="change">
+      <summary><span class="tag ${ok ? "modified" : "added"}">${ok ? "written" : "not written"}</span>
+      ${esc(c.path)}<span class="why">${esc(c.reason)}</span></summary>
+      <pre>${esc(c.content)}</pre></details>`;
+  }).join("");
+  const warn = (errors || []).length
+    ? `<div class="alert warn">${esc(errors.join("\n"))}</div>` : "";
+  return section(`Proposed changes (${changes.length})`, items + warn);
+}
+
+function renderTests(result, passed) {
+  const verdict = `<div class="verdict ${passed ? "pass" : "fail"}">
+    ${passed ? "&#10003; TESTS PASSED" : "&#10007; TESTS FAILED"}
+    <span style="color:var(--muted);font-weight:400">exit ${result.exit_code}${result.timed_out ? " (timed out)" : ""}</span></div>`;
+  /* In a dry run nothing was written, so pytest exercised the ORIGINAL repo.
+     A green tick here says nothing about the proposed changes -- say so. */
+  const caveat = dryRun
+    ? `<div class="alert warn" style="margin-bottom:10px">Dry run: the proposed changes were <b>not applied</b>, so this result describes the unmodified repository. It does not tell you whether the changes above work.</div>`
+    : "";
+  const body = [result.stdout, result.stderr].filter(t => t && t.trim()).join("\n");
+  return section("Tests", caveat + verdict + `<pre>${esc(body || "(no output)")}</pre>`);
+}
+
+function renderDiffs(diffs) {
+  if (!diffs.length) return "";
+  const body = diffs.map(d => {
+    const lines = d.diff.split("\n").map(l => {
+      const cls = l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : l.startsWith("@") ? "meta" : "";
+      return `<span class="${cls}">${esc(l)}</span>`;
+    }).join("\n");
+    return `<details class="change" open><summary><span class="tag ${d.status}">${d.status}</span>${esc(d.path)}</summary>
+      <pre class="diff">${lines}</pre></details>`;
+  }).join("");
+  return section("Diff", body);
+}
+
+/* ---------- status ---------- */
+async function loadStatus() {
+  const s = await (await fetch("/api/status")).json();
+  NODES = s.nodes;
+  drawPipe();
+  $("badges").innerHTML =
+    `<span class="badge">provider <b>${esc(s.provider)}</b></span>` +
+    `<span class="badge">model <b>${esc(s.model)}</b></span>` +
+    `<span class="badge">${s.files.length} files</span>`;
+  $("workspace").textContent = s.workspace;
+  const alert = $("provider-alert");
+  alert.classList.toggle("hide", s.provider_ready);
+  if (!s.provider_ready) alert.textContent = s.provider_detail;
+  $("run").disabled = isRunning || !s.provider_ready;
+  $("reset").disabled = isRunning;
+}
+
+/* ---------- run ---------- */
+async function run() {
+  const request = $("request").value.trim();
+  if (!request) return;
+
+  $("out").innerHTML = "";
+  isRunning = true;
+  $("run").disabled = true;
+  $("reset").disabled = true;
+
+  dryRun = $("dry").checked;
+  resetPipe();
+  pipeStates[NODES[0]] = "running";
+  drawPipe();
+
+  let pending = NODES[0];
+  let coderChanges = [];
+
+  try {
+    const res = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ request, dry_run: $("dry").checked }),
+    });
+    if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop();
+      for (const part of parts) {
+        const line = part.split("\n").find(l => l.startsWith("data: "));
+        if (!line) continue;
+        const ev = JSON.parse(line.slice(6));
+
+        if (ev.type === "error") {
+          if (pending) pipeStates[pending] = "failed";
+          drawPipe();
+          append(`<div class="panel"><div class="alert err">${esc(ev.message)}</div></div>`);
+        }
+
+        if (ev.type === "node") {
+          const u = ev.update;
+          pipeStates[ev.node] = "done";
+          const next = NODES[NODES.indexOf(ev.node) + 1];
+          pending = next || null;
+          if (next) pipeStates[next] = "running";
+
+          if (ev.node === "planner" && u.plan) append(renderPlan(u.plan));
+          if (ev.node === "analyst") append(renderFiles(u.relevant_files || [], u.errors));
+          if (ev.node === "coder") {
+            coderChanges = u.proposed_changes || [];
+            append(renderChanges(coderChanges, u.files_modified || [], u.errors));
+          }
+          if (ev.node === "tester" && u.test_result) {
+            if (!u.tests_passed) pipeStates[ev.node] = "failed";
+            append(renderTests(u.test_result, u.tests_passed));
+          }
+          drawPipe();
+        }
+
+        if (ev.type === "done") append(renderDiffs(ev.diffs || []));
+      }
+    }
+  } catch (err) {
+    append(`<div class="panel"><div class="alert err">${esc(err.message)}</div></div>`);
+  } finally {
+    isRunning = false;
+    $("run").disabled = false;
+    $("reset").disabled = false;
+    loadStatus();
+  }
+}
+
+async function reset() {
+  $("reset").disabled = true;
+  try {
+    const r = await (await fetch("/api/reset", { method: "POST" })).json();
+    $("out").innerHTML = "";
+    resetPipe();
+    if (!r.ok) append(`<div class="panel"><div class="alert err">${esc(r.output || r.detail)}</div></div>`);
+  } finally {
+    $("reset").disabled = false;
+    loadStatus();
+  }
+}
+
+$("run").addEventListener("click", run);
+$("reset").addEventListener("click", reset);
+$("request").addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") run();
+});
+loadStatus();
+</script>
+</body>
+</html>

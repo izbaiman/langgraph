@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # is not a tuning nicety; without it the agent quietly breaks.
     ollama_num_ctx: int = 16384
     ollama_base_url: str = "http://localhost:11434"
+    # A hard ceiling on one generation. Without it, a model that degenerates
+    # into a repeating loop hangs the graph forever instead of failing.
+    ollama_request_timeout: float = 300.0
 
     # --- Workspace -------------------------------------------------------
     # The ONLY directory the agent is allowed to read from or write to.
@@ -135,6 +138,7 @@ def _provider_kwargs() -> dict:
         return {
             "num_ctx": settings.ollama_num_ctx,
             "base_url": settings.ollama_base_url,
+            "client_kwargs": {"timeout": settings.ollama_request_timeout},
         }
     return {}
 

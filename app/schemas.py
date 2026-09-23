@@ -8,11 +8,46 @@ file it edited fails loudly here rather than silently doing nothing.
 They live in their own module (rather than inside each agent) so that
 ``graph/state.py`` can reference them without importing the agents, which would
 create a circular import.
+
+Every list here has an explicit ``max_length``. That is not cosmetic. With a
+local model under constrained decoding, the JSON schema becomes the sampling
+grammar, and an *unbounded* array is an invitation to degenerate: a small model
+will happily emit list items forever because the grammar always permits one
+more. Bounding the array makes the grammar itself close the list. (We watched
+llama3.2 loop "License, Disclaimer, Copyright..." for six minutes before this
+was added.)
 """
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+import re
+
+from pydantic import BaseModel, Field, field_validator
+
+# Matches content that is ENTIRELY wrapped in one markdown code fence:
+#     ```python
+#     ...the actual file...
+#     ```
+# Anchored at both ends so a file that merely *contains* a fence (a README,
+# say) is left alone.
+_WRAPPING_FENCE = re.compile(
+    r"\A\s*```[A-Za-z0-9_.+-]*[ \t]*\r?\n(?P<body>.*?)\r?\n?[ \t]*```\s*\Z",
+    re.DOTALL,
+)
+
+
+def strip_wrapping_fence(text: str) -> str:
+    """Remove a markdown code fence wrapped around an entire file.
+
+    Models trained on chat transcripts reach for ```` ```python ```` reflexively,
+    even when the JSON schema says "the complete contents of the file". Telling
+    them not to in the prompt helps but is not reliable -- a local 7B model did
+    exactly this on its first run here, producing a file whose line 1 was
+    ```` ```py ````. Since only an LLM ever fills this field, normalising it at
+    the schema boundary is cheap and catches every caller.
+    """
+    match = _WRAPPING_FENCE.match(text)
+    return match.group("body") if match else text
 
 
 class PlanStep(BaseModel):
@@ -24,7 +59,11 @@ class PlanStep(BaseModel):
 
 class Plan(BaseModel):
     summary: str = Field(description="One sentence describing the overall change.")
-    steps: list[PlanStep] = Field(description="Ordered implementation steps.")
+    steps: list[PlanStep] = Field(
+        min_length=1,
+        max_length=8,
+        description="Ordered implementation steps.",
+    )
 
 
 class RelevantFiles(BaseModel):
@@ -32,10 +71,12 @@ class RelevantFiles(BaseModel):
 
     reasoning: str = Field(description="Why these files and not others.")
     paths: list[str] = Field(
+        min_length=1,
+        max_length=12,
         description=(
             "Repository-relative paths, copied exactly from the provided listing. "
             "Only files that already exist."
-        )
+        ),
     )
 
 
@@ -44,9 +85,31 @@ class FileChange(BaseModel):
 
     path: str = Field(description="Repository-relative path. No absolute paths, no '..'.")
     reason: str = Field(description="Why this file must change.")
-    content: str = Field(description="The COMPLETE new contents of the file.")
+    content: str = Field(
+        description=(
+            "The COMPLETE new contents of the file, as raw text. "
+            "Do NOT wrap it in markdown code fences."
+        )
+    )
+
+    @field_validator("path")
+    @classmethod
+    def _clean_path(cls, value: str) -> str:
+        # Models sometimes hand back `calculator.py` with backticks attached.
+        return value.strip().strip("`").strip()
+
+    @field_validator("content")
+    @classmethod
+    def _unfence_content(cls, value: str) -> str:
+        cleaned = strip_wrapping_fence(value)
+        # A source file should end with exactly one newline.
+        return cleaned.rstrip() + "\n" if cleaned.strip() else cleaned
 
 
 class CodeChanges(BaseModel):
     summary: str = Field(description="One sentence describing what was implemented.")
-    changes: list[FileChange] = Field(description="Every file to create or overwrite.")
+    changes: list[FileChange] = Field(
+        min_length=1,
+        max_length=10,
+        description="Every file to create or overwrite.",
+    )

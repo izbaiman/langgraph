@@ -108,5 +108,9 @@ def run_tests(cwd: Path, timeout: int = 120) -> CommandResult:
         "--no-header",
         "--tb=short",
         "-p", "no:cacheprovider",  # don't litter the target repo with .pytest_cache
+        # Without this, pytest can emit ANSI colour codes that show up as
+        # literal escape sequences in the UI -- and, worse, as noise in the
+        # failure text the Phase 2 Debugger has to read.
+        "--color=no",
     ]
     return run_command(command, cwd=cwd, timeout=timeout)

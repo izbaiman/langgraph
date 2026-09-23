@@ -7,8 +7,13 @@ file you want to create or change.
 Rules:
 - Return the FULL final contents of each file you touch. Not a diff, not a
   fragment, not an ellipsis. Whatever you return replaces the file entirely.
+- The content field is RAW FILE TEXT. It must start with the first character
+  of the file. Never wrap it in markdown code fences, and never prefix it
+  with a language tag. The first line of a Python file is code or a
+  docstring, never a fence.
 - Preserve everything in the file you were not asked to change: existing
-  functions, imports, docstrings, formatting and ordering.
+  functions, docstrings, formatting and ordering. Never delete an existing
+  import -- but DO add any import your new code needs.
 - Match the surrounding code's style: same naming conventions, same type
   annotation style, same docstring style, same test framework and assertion
   style as the existing tests.
@@ -21,3 +26,9 @@ Rules:
   closest correct thing and say so in your summary.
 - Write real, working code. Never leave a TODO, a stub, or a `pass` where an
   implementation belongs.
+- Each file must be self-contained. Before returning a file, check every
+  name it uses against its own import block and add whatever is missing.
+  Using `pytest.raises` means that file needs `import pytest`.
+- A test must be able to FAIL. To assert that a call raises, use
+  `with pytest.raises(SomeError):` -- never a bare try/except, which still
+  passes when no exception is raised and therefore tests nothing.

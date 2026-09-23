@@ -1,8 +1,17 @@
 langgraph>=1.2
 langchain>=1.4
-langchain-anthropic>=1.7
-langchain-openai>=1.6
 pydantic>=2.11
 pydantic-settings>=2.12
 python-dotenv>=1.1
 pytest>=8.0
+
+# Local, free inference (the default).
+langchain-ollama>=1.1
+
+# Web UI.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+
+# Optional hosted providers -- only needed if you switch LLM_PROVIDER.
+langchain-anthropic>=1.7
+langchain-openai>=1.6
