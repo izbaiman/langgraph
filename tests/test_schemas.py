@@ -9,12 +9,28 @@ from __future__ import annotations
 
 import pytest
 
-from app.schemas import CodeChanges, Plan, RelevantFiles
+from app.schemas import (
+    CodeChanges,
+    DebugReport,
+    FileChange,
+    Plan,
+    PlanStep,
+    RelevantFiles,
+    ReviewResult,
+)
 
 
 @pytest.mark.parametrize(
     ("model", "field"),
-    [(Plan, "steps"), (RelevantFiles, "paths"), (CodeChanges, "changes")],
+    [
+        (Plan, "steps"),
+        (PlanStep, "files"),
+        (RelevantFiles, "paths"),
+        (CodeChanges, "changes"),
+        (FileChange, "edits"),
+        (DebugReport, "files_to_read"),
+        (ReviewResult, "issues"),
+    ],
 )
 def test_list_fields_are_bounded(model, field):
     schema = model.model_json_schema()["properties"][field]

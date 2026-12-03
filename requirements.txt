@@ -5,6 +5,9 @@ pydantic-settings>=2.12
 python-dotenv>=1.1
 pytest>=8.0
 
+# Static checks (undefined names) before tests run.
+pyflakes>=3.2
+
 # Local, free inference (the default).
 langchain-ollama>=1.1
 

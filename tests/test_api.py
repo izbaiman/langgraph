@@ -3,25 +3,15 @@
 from __future__ import annotations
 
 import json
-import shutil
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import api
 from app.schemas import CodeChanges, FileChange, Plan, PlanStep, RelevantFiles
-from app.tools.filesystem import Workspace
-from test_workflow import DIVIDE_IMPL, DIVIDE_TESTS, ScriptedLLM
-
-TARGET_REPO = Path(__file__).resolve().parent.parent / "workspace" / "target_repo"
-
-
-@pytest.fixture
-def sandbox(tmp_path):
-    dest = tmp_path / "target_repo"
-    shutil.copytree(TARGET_REPO, dest)
-    return Workspace(dest)
+from app.graph.workflow import NODE_SEQUENCE
+from conftest import ScriptedLLM
+from test_workflow import DIVIDE_IMPL, DIVIDE_TESTS
 
 
 @pytest.fixture
@@ -65,7 +55,7 @@ def sse_events(response) -> list[dict]:
 
 def test_status_reports_configuration(client):
     body = client.get("/api/status").json()
-    assert body["nodes"] == ["planner", "analyst", "coder", "tester"]
+    assert body["nodes"] == NODE_SEQUENCE
     assert "calculator.py" in body["files"]
     assert body["provider_ready"] is True
 
@@ -126,8 +116,15 @@ def test_run_streams_every_node_then_done(client):
         "planner",
         "analyst",
         "coder",
+        "validator",
         "tester",
+        "reviewer",
+        "finalize",
     ]
+    done = events[-1]
+    assert done["iterations"] == 0
+    assert done["review_approved"] is True
+    assert done["final_response"].startswith("SUCCESS")
 
 
 def test_run_reports_passing_tests_and_a_diff(client):
@@ -139,7 +136,7 @@ def test_run_reports_passing_tests_and_a_diff(client):
     assert paths == {"calculator.py", "test_calculator.py"}
     diff = next(d for d in done["diffs"] if d["path"] == "calculator.py")
     assert diff["status"] == "modified"
-    assert "+def divide" in diff["diff"]
+    assert "+        raise ZeroDivisionError" in diff["diff"]
 
 
 def test_node_payloads_are_json_serialisable(client):
@@ -160,3 +157,7 @@ def test_dry_run_writes_nothing(client, sandbox):
     assert coder["update"]["files_modified"] == []
     assert sandbox.read_file("calculator.py") == before
     assert events[-1]["diffs"] == []
+    # ...but the proposed change is still shown, clearly separated.
+    proposed = {d["path"] for d in events[-1]["proposed_diffs"]}
+    assert proposed == {"calculator.py", "test_calculator.py"}
+    assert "tester" not in [e.get("node") for e in events]

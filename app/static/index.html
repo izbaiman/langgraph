@@ -135,7 +135,7 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
-let NODES = ["planner", "analyst", "coder", "tester"];
+let NODES = ["planner", "analyst", "coder", "validator", "tester", "reviewer", "debugger", "finalize"];
 
 /* loadStatus() can resolve while a run is in flight (the reset button fires it
    too). Without this flag it would re-enable Run mid-run and let you start a
@@ -181,17 +181,44 @@ function renderFiles(paths, reasoningErrors) {
   return section("Files read", `<div class="chips">${chips || "<em>none</em>"}</div>${warn}`);
 }
 
-function renderChanges(changes, written, errors) {
+function renderChanges(changes, written, errors, summary, round) {
   const items = changes.map(c => {
     const ok = written.includes(c.path);
+    const body = (c.edits && c.edits.length)
+      ? c.edits.map((e, i) => `<pre class="diff"><span class="meta">edit ${i + 1}</span>\n` +
+          e.search.split("\n").map(l => `<span class="del">- ${esc(l)}</span>`).join("\n") + "\n" +
+          e.replace.split("\n").map(l => `<span class="add">+ ${esc(l)}</span>`).join("\n") + "</pre>").join("")
+      : `<pre>${esc(c.content)}</pre>`;
+    const mode = (c.edits && c.edits.length) ? `${c.edits.length} edit(s)` : "full file";
     return `<details class="change">
       <summary><span class="tag ${ok ? "modified" : "added"}">${ok ? "written" : "not written"}</span>
-      ${esc(c.path)}<span class="why">${esc(c.reason)}</span></summary>
-      <pre>${esc(c.content)}</pre></details>`;
+      ${esc(c.path)} <span class="rationale">${mode}</span><span class="why">${esc(c.reason)}</span></summary>
+      ${body}</details>`;
   }).join("");
   const warn = (errors || []).length
     ? `<div class="alert warn">${esc(errors.join("\n"))}</div>` : "";
-  return section(`Proposed changes (${changes.length})`, items + warn);
+  const title = round ? `Coder — repair round ${round} (${changes.length} file change(s))` : `Coder (${changes.length} file change(s))`;
+  return section(title, (summary ? `<p>${esc(summary)}</p>` : "") + items + warn);
+}
+
+function renderValidation(u) {
+  if (u.validation_passed) return section("Static validation", `<div class="verdict pass">&#10003; syntax, imports and edits OK</div>`);
+  return section("Static validation", `<div class="verdict fail">&#10007; ${u.validation_problems.length} problem(s)</div>
+    <div class="alert err">${esc(u.validation_problems.join("\n"))}</div>`);
+}
+
+function renderDebug(u) {
+  const r = u.debug_report || {};
+  return section(`Debugger — repair round ${u.iteration}`,
+    `<p><b>Root cause:</b> ${esc(r.root_cause)}</p><p><b>Fix:</b> ${esc(r.fix_instructions)}</p>`);
+}
+
+function renderReview(u) {
+  const r = u.review || {};
+  const issues = (r.issues || []).map(i => `<li>${esc(i)}</li>`).join("");
+  return section("Code review", `<div class="verdict ${u.review_approved ? "pass" : "fail"}">
+    ${u.review_approved ? "&#10003; APPROVED" : "&#10007; CHANGES REQUESTED"}</div>
+    <p>${esc(r.summary)}</p>${issues ? `<ul>${issues}</ul>` : ""}`);
 }
 
 function renderTests(result, passed) {
@@ -207,7 +234,7 @@ function renderTests(result, passed) {
   return section("Tests", caveat + verdict + `<pre>${esc(body || "(no output)")}</pre>`);
 }
 
-function renderDiffs(diffs) {
+function renderDiffs(diffs, title = "Diff") {
   if (!diffs.length) return "";
   const body = diffs.map(d => {
     const lines = d.diff.split("\n").map(l => {
@@ -217,7 +244,22 @@ function renderDiffs(diffs) {
     return `<details class="change" open><summary><span class="tag ${d.status}">${d.status}</span>${esc(d.path)}</summary>
       <pre class="diff">${lines}</pre></details>`;
   }).join("");
-  return section("Diff", body);
+  return section(title, body);
+}
+
+/* The server only reports a node when it finishes, so guess which one is
+   running now from the routing rules. Corrected as soon as the next event lands. */
+function guessNext(node, u) {
+  switch (node) {
+    case "planner": return "analyst";
+    case "analyst": return "coder";
+    case "coder": return "validator";
+    case "validator": return u.validation_passed ? (dryRun ? "reviewer" : "tester") : "debugger";
+    case "tester": return u.tests_passed ? "reviewer" : "debugger";
+    case "debugger": return "coder";
+    case "reviewer": return u.review_feedback ? "coder" : "finalize";
+    default: return null;
+  }
 }
 
 /* ---------- status ---------- */
@@ -254,6 +296,7 @@ async function run() {
 
   let pending = NODES[0];
   let coderChanges = [];
+  let round = 0;
 
   try {
     const res = await fetch("/api/run", {
@@ -283,26 +326,44 @@ async function run() {
         }
 
         if (ev.type === "node") {
-          const u = ev.update;
+          const u = ev.update || {};
+          for (const n of NODES) if (pipeStates[n] === "running") pipeStates[n] = "";
           pipeStates[ev.node] = "done";
-          const next = NODES[NODES.indexOf(ev.node) + 1];
-          pending = next || null;
-          if (next) pipeStates[next] = "running";
 
           if (ev.node === "planner" && u.plan) append(renderPlan(u.plan));
           if (ev.node === "analyst") append(renderFiles(u.relevant_files || [], u.errors));
           if (ev.node === "coder") {
             coderChanges = u.proposed_changes || [];
-            append(renderChanges(coderChanges, u.files_modified || [], u.errors));
+            append(renderChanges(coderChanges, u.files_modified || [], u.errors, u.code_summary, round));
+          }
+          if (ev.node === "validator") {
+            if (!u.validation_passed) pipeStates[ev.node] = "failed";
+            append(renderValidation(u));
           }
           if (ev.node === "tester" && u.test_result) {
             if (!u.tests_passed) pipeStates[ev.node] = "failed";
             append(renderTests(u.test_result, u.tests_passed));
           }
+          if (ev.node === "debugger") { round = u.iteration; append(renderDebug(u)); }
+          if (ev.node === "reviewer") {
+            if (!u.review_approved) pipeStates[ev.node] = "failed";
+            if (u.review_feedback) round = u.iteration;
+            append(renderReview(u));
+          }
+          if (ev.node === "finalize" && u.final_response) {
+            append(section("Outcome", `<pre>${esc(u.final_response)}</pre>`));
+          }
+
+          const next = guessNext(ev.node, u);
+          pending = next;
+          if (next && NODES.includes(next)) pipeStates[next] = "running";
           drawPipe();
         }
 
-        if (ev.type === "done") append(renderDiffs(ev.diffs || []));
+        if (ev.type === "done") {
+          append(renderDiffs(ev.diffs || []));
+          if (dryRun) append(renderDiffs(ev.proposed_diffs || [], "Proposed diff (NOT applied — dry run)"));
+        }
       }
     }
   } catch (err) {

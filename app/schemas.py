@@ -50,11 +50,31 @@ def strip_wrapping_fence(text: str) -> str:
     return match.group("body") if match else text
 
 
+def _clean_path(value: str) -> str:
+    # Models sometimes hand back `calculator.py` with backticks attached.
+    return value.strip().strip("`").strip()
+
+
+# --------------------------------------------------------------------------
+# planner
+# --------------------------------------------------------------------------
+
+
 class PlanStep(BaseModel):
     """One concrete, verifiable unit of work."""
 
     description: str = Field(description="What to do, concretely enough to act on.")
     rationale: str = Field(description="Why this step is needed for the request.")
+    files: list[str] = Field(
+        default_factory=list,
+        max_length=6,
+        description="Repository-relative paths this step creates or modifies.",
+    )
+
+    @field_validator("files")
+    @classmethod
+    def _clean_files(cls, value: list[str]) -> list[str]:
+        return [_clean_path(v) for v in value if v and v.strip()]
 
 
 class Plan(BaseModel):
@@ -62,8 +82,13 @@ class Plan(BaseModel):
     steps: list[PlanStep] = Field(
         min_length=1,
         max_length=8,
-        description="Ordered implementation steps.",
+        description="Ordered implementation steps. Each step should be implementable on its own.",
     )
+
+
+# --------------------------------------------------------------------------
+# analyst
+# --------------------------------------------------------------------------
 
 
 class RelevantFiles(BaseModel):
@@ -80,23 +105,50 @@ class RelevantFiles(BaseModel):
     )
 
 
+# --------------------------------------------------------------------------
+# coder
+# --------------------------------------------------------------------------
+
+
+class TextEdit(BaseModel):
+    """Replace one exact, unique block of an existing file."""
+
+    search: str = Field(
+        description=(
+            "Lines copied EXACTLY from the current file, including indentation. "
+            "Must match exactly one place. Include enough lines to be unique."
+        )
+    )
+    replace: str = Field(description="The text that replaces the search block.")
+
+
 class FileChange(BaseModel):
-    """A single file the Coder wants to write."""
+    """A single file the Coder wants to create or change.
+
+    Two modes: ``edits`` (search/replace on an existing file -- preferred for
+    anything but small files) or ``content`` (the complete new file). If
+    ``edits`` is non-empty it wins and ``content`` is ignored.
+    """
 
     path: str = Field(description="Repository-relative path. No absolute paths, no '..'.")
     reason: str = Field(description="Why this file must change.")
     content: str = Field(
+        default="",
         description=(
-            "The COMPLETE new contents of the file, as raw text. "
-            "Do NOT wrap it in markdown code fences."
-        )
+            "The COMPLETE new contents of the file, as raw text, for new files or "
+            "full rewrites. Leave empty when using edits. Do NOT wrap in code fences."
+        ),
+    )
+    edits: list[TextEdit] = Field(
+        default_factory=list,
+        max_length=12,
+        description="Search/replace edits for an existing file. Leave empty when giving content.",
     )
 
     @field_validator("path")
     @classmethod
     def _clean_path(cls, value: str) -> str:
-        # Models sometimes hand back `calculator.py` with backticks attached.
-        return value.strip().strip("`").strip()
+        return _clean_path(value)
 
     @field_validator("content")
     @classmethod
@@ -111,5 +163,50 @@ class CodeChanges(BaseModel):
     changes: list[FileChange] = Field(
         min_length=1,
         max_length=10,
-        description="Every file to create or overwrite.",
+        description="Every file to create or modify.",
     )
+
+
+# --------------------------------------------------------------------------
+# debugger
+# --------------------------------------------------------------------------
+
+
+class DebugReport(BaseModel):
+    """The Debugger's diagnosis of a failed attempt."""
+
+    root_cause: str = Field(description="The specific reason the attempt failed, citing file and line.")
+    fix_instructions: str = Field(
+        description="Concrete instructions for the Coder: which file, what to change, and how."
+    )
+    files_to_read: list[str] = Field(
+        default_factory=list,
+        max_length=6,
+        description="Extra existing repository files the Coder must see to fix this. Usually empty.",
+    )
+
+
+# --------------------------------------------------------------------------
+# reviewer
+# --------------------------------------------------------------------------
+
+
+class ReviewResult(BaseModel):
+    """The Reviewer's verdict on a change that already passes its tests.
+
+    Field order matters: the JSON is generated top to bottom, so the model
+    writes its analysis and issues BEFORE committing to a verdict. With the
+    verdict first, small models answer "approved" and then describe defects
+    in the summary anyway. ``issues`` is what the graph acts on.
+    """
+
+    summary: str = Field(description="One or two sentences on the quality of the change.")
+    issues: list[str] = Field(
+        default_factory=list,
+        max_length=8,
+        description=(
+            "Concrete, actionable defects: missing requirements, untested requested "
+            "behaviour, bugs. Empty if there are none."
+        ),
+    )
+    approved: bool = Field(description="True only if issues is empty.")

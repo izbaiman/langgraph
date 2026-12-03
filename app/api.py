@@ -21,7 +21,6 @@ Run it with:  python -m app.api
 from __future__ import annotations
 
 import asyncio
-import difflib
 import json
 import logging
 from typing import Any, AsyncIterator
@@ -39,15 +38,15 @@ from app.config import (
     get_settings,
 )
 from app.graph.state import initial_state
-from app.graph.workflow import build_workflow
+from app.graph.workflow import NODE_SEQUENCE, build_workflow
 from app.logging_setup import setup_logging
+from app.tools.diffing import unified_diffs
 from app.tools.filesystem import Workspace, WorkspaceError
 from app.tools.terminal import run_command
 
 logger = logging.getLogger(__name__)
 
 STATIC_DIR = PROJECT_ROOT / "app" / "static"
-NODE_SEQUENCE = ["planner", "analyst", "coder", "tester"]
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 app = FastAPI(title="Autonomous Coding Agent", docs_url=None, redoc_url=None)
@@ -97,29 +96,18 @@ def _snapshot(workspace: Workspace) -> dict[str, str]:
     return snapshot
 
 
-def _diffs(before: dict[str, str], after: dict[str, str]) -> list[dict[str, str]]:
-    """Unified diffs. We compute these here rather than shelling out to git so
-    the target repo does not have to be a git repository at all."""
-    results = []
-    for path in sorted(set(before) | set(after)):
-        old, new = before.get(path, ""), after.get(path, "")
-        if old == new:
-            continue
-        diff = difflib.unified_diff(
-            old.splitlines(),
-            new.splitlines(),
-            fromfile=f"a/{path}",
-            tofile=f"b/{path}",
-            lineterm="",
-        )
-        results.append(
-            {
-                "path": path,
-                "status": "added" if path not in before else "modified",
-                "diff": "\n".join(diff),
-            }
-        )
-    return results
+_DICT_REDUCED = {"working_files", "baseline"}
+
+
+def _merge_update(final: dict[str, Any], update: dict[str, Any]) -> None:
+    """Mirror the graph's reducers closely enough for the final summary."""
+    for key, value in update.items():
+        if key == "baseline":
+            final[key] = {**(value or {}), **final.get(key, {})}
+        elif key in _DICT_REDUCED:
+            final[key] = {**final.get(key, {}), **(value or {})}
+        else:
+            final[key] = value
 
 
 def _sse(payload: dict) -> str:
@@ -209,7 +197,7 @@ async def _run_events(body: RunRequest) -> AsyncIterator[str]:
                 initial_state(body.request), stream_mode="updates"
             ):
                 for node, update in chunk.items():
-                    final.update(update)
+                    _merge_update(final, update or {})
                     yield _sse(
                         {"type": "node", "node": node, "update": _jsonable(update)}
                     )
@@ -222,7 +210,17 @@ async def _run_events(body: RunRequest) -> AsyncIterator[str]:
             {
                 "type": "done",
                 "tests_passed": bool(final.get("tests_passed")),
-                "diffs": _diffs(before, _snapshot(workspace)),
+                "validation_passed": bool(final.get("validation_passed")),
+                "review_approved": bool(final.get("review_approved")),
+                "iterations": final.get("iteration", 0),
+                "final_response": final.get("final_response", ""),
+                # What actually changed on disk.
+                "diffs": unified_diffs(before, _snapshot(workspace)),
+                # What the agent produced -- the same as `diffs` on a real
+                # run, and the only diff there is on a dry run.
+                "proposed_diffs": unified_diffs(
+                    final.get("baseline") or {}, final.get("working_files") or {}
+                ),
             }
         )
 

@@ -69,6 +69,14 @@ class Workspace:
 
         return candidate
 
+    def normalize(self, relative_path: str) -> str:
+        """Validate an LLM-supplied path and return its canonical relative form.
+
+        ``./pkg//mod.py`` and ``pkg/mod.py`` are the same file; keying state by
+        the canonical form stops one file being tracked twice.
+        """
+        return self.relative(self._resolve(relative_path))
+
     def relative(self, path: Path) -> str:
         """Present an absolute path back to the model as a workspace-relative one."""
         return path.relative_to(self.root).as_posix()

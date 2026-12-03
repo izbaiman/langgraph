@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     # model loses its instructions and returns confident nonsense. Raising this
     # is not a tuning nicety; without it the agent quietly breaks.
     ollama_num_ctx: int = 16384
+    # Hard cap on tokens generated per call. The request timeout below does NOT
+    # stop a model that has degenerated into a repeating loop: tokens keep
+    # streaming, so the connection is never idle. Observed in practice -- a
+    # Coder call ran for 20+ minutes. This cap is what actually ends it.
+    ollama_num_predict: int = 6144
     ollama_base_url: str = "http://localhost:11434"
     # A hard ceiling on one generation. Without it, a model that degenerates
     # into a repeating loop hangs the graph forever instead of failing.
@@ -55,9 +60,24 @@ class Settings(BaseSettings):
     workspace_dir: Path = PROJECT_ROOT / "workspace" / "target_repo"
 
     # --- Limits ----------------------------------------------------------
-    max_iterations: int = 3  # used from Phase 2 onwards (debug loop)
+    # Repair rounds (debugger or reviewer sending the Coder back) before the
+    # graph gives up and reports. Bounds cost and guarantees termination.
+    max_iterations: int = 3
     max_relevant_files: int = 6
     test_timeout_seconds: int = 120
+    # Character budget for file contents in one Coder/Debugger prompt. Files
+    # past the budget are shown as an outline instead of in full. ~4 chars per
+    # token, so 40k chars fits comfortably inside OLLAMA_NUM_CTX=16384.
+    max_context_chars: int = 40_000
+    # Character budget for the structural repo map given to Planner/Analyst.
+    repo_map_chars: int = 12_000
+
+    # --- Behaviour -------------------------------------------------------
+    # Implement a multi-step plan one step per LLM call instead of all at once.
+    # Smaller, focused generations are far more reliable for complex changes.
+    coder_step_by_step: bool = True
+    # LLM code review once tests pass; can send the Coder back for fixes.
+    enable_review: bool = True
 
     # --- Observability ---------------------------------------------------
     log_level: str = "INFO"
@@ -137,6 +157,7 @@ def _provider_kwargs() -> dict:
     if settings.llm_provider.lower() == "ollama":
         return {
             "num_ctx": settings.ollama_num_ctx,
+            "num_predict": settings.ollama_num_predict,
             "base_url": settings.ollama_base_url,
             "client_kwargs": {"timeout": settings.ollama_request_timeout},
         }

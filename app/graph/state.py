@@ -15,8 +15,20 @@ from __future__ import annotations
 import operator
 from typing import Annotated, TypedDict
 
-from app.schemas import CodeChanges, FileChange, Plan
+from app.schemas import CodeChanges, DebugReport, FileChange, Plan, ReviewResult
 from app.tools.terminal import CommandResult
+
+
+def merge_dicts(left: dict | None, right: dict | None) -> dict:
+    """Later writes win, per key."""
+    return {**(left or {}), **(right or {})}
+
+
+def keep_first(left: dict | None, right: dict | None) -> dict:
+    """Earlier writes win, per key. Used for the pre-change baseline: once we
+    have recorded what a file looked like before the agent touched it, a later
+    pass must never overwrite that with an intermediate version."""
+    return {**(right or {}), **(left or {})}
 
 
 class AgentState(TypedDict, total=False):
@@ -26,40 +38,49 @@ class AgentState(TypedDict, total=False):
     user_request: str
 
     # --- planner ---------------------------------------------------------
-    # The implementation plan. Separated from the request so the Reviewer can
-    # later check the plan against the request, and the result against both.
     plan: Plan | None
+    # Structural outline (classes, functions, signatures) of the repository.
+    repo_map: str
 
     # --- repository analyst ----------------------------------------------
     # Full file listing: cheap, and it lets us validate every path the model
     # later claims exists.
     repository_files: list[str]
-    # Only the files we actually read, with their contents. This is the
-    # Coder's context window budget -- deliberately a subset, never the repo.
+    # The files the Coder is shown. Contents are re-read on every Coder pass
+    # (never cached here), because after the first pass they have changed.
     relevant_files: list[str]
     repository_context: str
 
     # --- coder -----------------------------------------------------------
-    # What the Coder decided to write, kept even after the files are on disk so
-    # the Reviewer and the final report can explain *why* each file changed.
     proposed_changes: list[FileChange]
     files_modified: list[str]
     code_summary: str
+    # Current content of every file the agent has produced, keyed by path.
+    # This is the source of truth for later passes, so a dry run (nothing on
+    # disk) still sees its own earlier work.
+    working_files: Annotated[dict[str, str], merge_dicts]
+    # What each touched file looked like before the run (None = did not exist).
+    baseline: Annotated[dict[str, str | None], keep_first]
+    # Edits/writes that failed in the latest Coder pass.
+    edit_failures: list[str]
+
+    # --- validator (static checks, no LLM) --------------------------------
+    validation_passed: bool
+    validation_problems: list[str]
 
     # --- test runner -----------------------------------------------------
-    # The raw evidence (exit code, stdout, stderr) and the single boolean the
-    # router will branch on in Phase 2. We never infer the boolean from text.
     test_result: CommandResult | None
     tests_passed: bool
 
-    # --- debug loop (Phase 2) --------------------------------------------
-    # How many times we have been round the Coder -> Tester -> Debugger loop.
-    # Bounded by settings.max_iterations so the graph cannot spin forever.
+    # --- debug loop ------------------------------------------------------
+    # Number of repair rounds so far. Bounded by settings.max_iterations.
     iteration: int
     debug_analysis: str
+    debug_report: DebugReport | None
 
-    # --- reviewer (Phase 3) ----------------------------------------------
-    review_feedback: str
+    # --- reviewer --------------------------------------------------------
+    review: ReviewResult | None
+    review_feedback: str  # non-empty only while a review-requested fix is pending
     review_approved: bool
 
     # --- output ----------------------------------------------------------
@@ -74,16 +95,24 @@ def initial_state(user_request: str) -> AgentState:
     return AgentState(
         user_request=user_request,
         plan=None,
+        repo_map="",
         repository_files=[],
         relevant_files=[],
         repository_context="",
         proposed_changes=[],
         files_modified=[],
         code_summary="",
+        working_files={},
+        baseline={},
+        edit_failures=[],
+        validation_passed=False,
+        validation_problems=[],
         test_result=None,
         tests_passed=False,
         iteration=0,
         debug_analysis="",
+        debug_report=None,
+        review=None,
         review_feedback="",
         review_approved=False,
         errors=[],
